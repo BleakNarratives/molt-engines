@@ -55,13 +55,29 @@ SNAPSHOT_DIR = Path(".molt") / "snapshots"
 
 TABS = ("RINGS", "CRUMBS", "FORKS", "SNAPSHOTS")
 
-BUTTSCORP = (
-    "   ####  #   # ##### ##### ####   ####  ####  ####",
-    "   #   # #   #   #     #  #   # #    # #   # #   #",
-    "   ####  #   #   #     #  ####  #      ####  ####",
-    "   #   # #   #   #     #  #   # #    # #  #  #   #",
-    "   ####   ###    #     #  ####   ####  #   # #   #",
-)
+# 5-row block font. Every glyph is 5 by 5, so the word cannot drift.
+_GLYPHS = {
+    "B": ("#### ", "#   #", "#### ", "#   #", "#### "),
+    "U": ("#   #", "#   #", "#   #", "#   #", " ### "),
+    "T": ("#####", "  #  ", "  #  ", "  #  ", "  #  "),
+    "S": (" ####", "#    ", " ####", "    #", "#### "),
+    "C": (" ####", "#    ", "#    ", "#    ", " ####"),
+    "O": (" ### ", "#   #", "#   #", "#   #", " ### "),
+    "R": ("#### ", "#   #", "#### ", "#  # ", "#   #"),
+    "P": ("#### ", "#   #", "#### ", "#    ", "#    "),
+}
+
+
+def block_text(word: str, gap: int = 1) -> tuple[str, ...]:
+    """Render a word in the 5-row font. Unknown letters become blanks."""
+    blank = ("     ",) * 5
+    return tuple(
+        (" " * gap).join(_GLYPHS.get(ch.upper(), blank)[row] for ch in word)
+        for row in range(5)
+    )
+
+
+BUTTSCORP = block_text("BUTTSCORP")
 
 SLOGANS = (
     "start at the bottom. grow up.",

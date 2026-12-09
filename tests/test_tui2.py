@@ -118,6 +118,16 @@ def test_splash_shows_the_banner_and_a_slogan():
     assert slogan() in SLOGANS
 
 
+def test_banner_is_five_ascii_rows_that_fit_a_narrow_screen():
+    assert len(BUTTSCORP) == 5
+    assert all(row.isascii() for row in BUTTSCORP)
+    assert max(len(row) for row in BUTTSCORP) <= 56
+    # C and O must differ, or the word reads as BUTTBOAR.
+    # Cells are 5 wide, 6 apart: B U T T S C O R P start at 0,6,12,...,48.
+    assert BUTTSCORP[0][30:35] == " ####"  # C: open on the right
+    assert BUTTSCORP[0][36:41] == " ### "  # O: closed on both sides
+
+
 def test_splash_falls_back_to_a_word_on_a_narrow_screen():
     text = "\n".join(render_workbench(WorkState(splash=True), width=60, height=20))
     assert "BUTTSCORP" in text
