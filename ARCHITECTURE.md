@@ -80,18 +80,18 @@ file seen through an overlapping root (`molt_staging` and `.`).
 | `molt_core.py` | e1bc, 86aa | e1bc; 86aa is e1bc + DNA tag | compiles, never imported | not used |
 | `molt_v5.py` | 3c37, f405 | both placeholders (`pass`) | n/a | version number carried by the package |
 | `molt_engine.py` | 9c25 | 9c25 | imports `OutClaw.sentinel`, absent | not used |
-| `molt_engine.json` | 1d0e | — | product listing copy, not code | untouched |
-| `molt_bridge.py` | a6f4 | — | imports the `src/` tree | not used |
-| `molt_shim.py` | d616 | — | uses `os` with no `import os` | not used |
-| `molt_cli.py` | 1990 | — | `rich` TUI, imports `backend.core.fling_utility` | not used; CLI replaced |
-| `molt_audit.py` | e4ea | — | works, but hardcoded device roots | adapted into `audit.py` |
-| `molt_watchdog.py` | 2275 | — | **SyntaxError line 298** | logic reviewed, not ported |
+| `molt_engine.json` | 1d0e | n/a | product listing copy, not code | untouched |
+| `molt_bridge.py` | a6f4 | n/a | imports the `src/` tree | not used |
+| `molt_shim.py` | d616 | n/a | uses `os` with no `import os` | not used |
+| `molt_cli.py` | 1990 | n/a | `rich` TUI, imports `backend.core.fling_utility` | not used; CLI replaced |
+| `molt_audit.py` | e4ea | n/a | works, but hardcoded device roots | adapted into `audit.py` |
+| `molt_watchdog.py` | 2275 | n/a | **SyntaxError line 298** | logic reviewed, not ported |
 | `puter_watchdog.py` | 52d6, 038b | 52d6 (2026-11-08) | 52d6 compiles; 038b does not | 52d6 became `watchdog.py` |
-| `watchdog_registry.py` | 3c2d | — | compiles, hardcoded Termux paths | not ported |
-| `test_*_watchdog.py` | 908c, f259 | — | tests for code outside this repo | left as reference |
-| `watchdog.sh`, `ccb_watchdog.sh` | — | — | reference only (need inotify, pgrep, device paths) | untouched |
-| `molt_optimizer.sh` | 2e2d | — | logs two fixed 2026 timestamps, does not optimise | untouched |
-| `recursive.json`, `inline_subschemas.*` | 4 | — | JSON Schema examples, valid JSON | untouched |
+| `watchdog_registry.py` | 3c2d | n/a | compiles, hardcoded Termux paths | not ported |
+| `test_*_watchdog.py` | 908c, f259 | n/a | tests for code outside this repo | left as reference |
+| `watchdog.sh`, `ccb_watchdog.sh` | n/a | — | reference only (need inotify, pgrep, device paths) | untouched |
+| `molt_optimizer.sh` | 2e2d | n/a | logs two fixed 2026 timestamps, does not optimise | untouched |
+| `recursive.json`, `inline_subschemas.*` | 4 | n/a | JSON Schema examples, valid JSON | untouched |
 
 Key point: **the newest copy is not always the best one.** Two variants show it:
 
@@ -303,7 +303,7 @@ reports five things:
 |---|---|
 | `stale_file` | not modified in N days (`--days`, default 90) |
 | `marker` | TODO / FIXME / XXX / HACK, with a line number |
-| `device_path` | `/storage/emulated/0`, `/data/data/com.termux`, `/sdcard/` — will not exist on another device |
+| `device_path` | `/storage/emulated/0`, `/data/data/com.termux`, `/sdcard/`, which will not exist on another device |
 | `duplicate` | two or more files with the same bytes |
 | `broken_syntax` | a `.py` file that does not compile |
 | `overlooked` | a file the swarm stopped returning to (needs a touch log) |
@@ -365,8 +365,8 @@ baked in, and overlapping roots are counted once. The event stream is flat
 JSON (`molt.crumb`, `molt.crumb_summary`) with a UTC timestamp, so a swarm bus
 can consume it without a parser change here.
 
-The report keeps the vertical ASCII tree. ASCII only — no emoji, no
-non-ASCII characters — and a test enforces that (`test_report_text_is_pure_ascii`).
+The report keeps the vertical ASCII tree. ASCII only: no emoji, no
+non-ASCII characters, and a test enforces that (`test_report_text_is_pure_ascii`).
 
 Staleness is measured from file mtime. Files copied from an archive keep the
 archive's mtime, so a restored tree can look stale or fresh for the wrong
@@ -503,37 +503,37 @@ not in a separate wish list.
 
 ## 18. Milestone log
 
-* 2026-12-09 — unpacked the 33-file staging zip into `molt_staging/`, hashed
+* 2026-12-09: unpacked the 33-file staging zip into `molt_staging/`, hashed
   and syntax-checked every file, found 4 non-compiling Python variants.
-* 2026-12-09 — built `molt/` (config, llm, scoring, engine, memory, audit,
+* 2026-12-09: built `molt/` (config, llm, scoring, engine, memory, audit,
   watchdog, cli), 39 tests pass, `audit` regenerated `MOLT_INVENTORY.md`,
   CLI smoke-tested in offline mode.
-* 2026-12-09 — added the prompt forking engine (`molt/fork.py` +
+* 2026-12-09: added the prompt forking engine (`molt/fork.py` +
   `molt/prompts/prompt_forker.md`) and the `fork` command, log-driven by
   default. 57 tests pass. `--show-prompt` and the empty-log error path were
   checked by hand; a live fork run is not verified (no model here).
-* 2026-12-09 — added personas (`molt/personas/esoteric_helper.md`), the
+* 2026-12-09: added personas (`molt/personas/esoteric_helper.md`), the
   `persona` command with Modelfile export, and an OpenAI-compatible backend
   (`OpenAICompatClient`, `build_client`). 83 tests pass. The persona was
   traced end to end into a `chat/completions` request body with a scripted
   endpoint: persona and engine rules both in the system message, key in the
   header only, key absent from the body. No live provider call was made.
-* 2026-12-09 — added the crumb catcher (`molt/crumbs.py`, `molt crumbs`):
+* 2026-12-09: added the crumb catcher (`molt/crumbs.py`, `molt crumbs`):
   stale files, TODO markers, device paths, duplicates and broken syntax, with
   a JSON-lines event stream. 97 tests pass. Ran it on this repo at 120 days
   and it found the old staging variants, their device paths and their syntax
   errors, as expected.
-* 2026-12-09 — added the greenhouse TUI (`molt/tui.py`, `molt tui`): curses,
+* 2026-12-09: added the greenhouse TUI (`molt/tui.py`, `molt tui`): curses,
   three panes, worker-thread engine, crumbs in the side pane, ASCII only,
   pure `render_frame` for tests. 117 tests pass. Verified the curses screen
   through a pseudo-terminal (drew, accepted `q`, exit 0) and checked the
   preview frame by eye. No real model in the loop, so scores are flat.
-* 2026-12-09 — turned the crumb catcher into a hand-off: attention window with
+* 2026-12-09: turned the crumb catcher into a hand-off: attention window with
   a touch log (`overlooked`), external raters (`--rater NAME=CMD`), proposals,
   and `run --from-crumbs`. Added snapshots with dry-run restore, force, and
   zip-slip and digest guards. 140 tests pass. Snapshot cycle and the
   crumbs-to-MoLT chain were run by hand on a temp tree.
-* 2026-12-09 — added the second-generation workbench (`molt/tui2.py`): four
+* 2026-12-09: added the second-generation workbench (`molt/tui2.py`): four
   tabs, command line, ButtsCorp splash with rotating slogans, and
   `molt prompt` for a matching shell prompt. 162 tests pass. Workbench and
   splash previews checked by eye; curses screen driven through a
