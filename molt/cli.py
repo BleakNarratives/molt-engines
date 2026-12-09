@@ -22,6 +22,7 @@ from pathlib import Path
 from . import __version__
 from .audit import inventory_markdown, scan
 from .config import Config
+from .crumbs import scan_crumbs, write_events
 from .engine import Attempt, MoltEngine
 from .fork import ForkError, PromptForker, baseline_from_log
 from .llm import DryRunLLM, LLMError, build_client
@@ -29,7 +30,7 @@ from .memory import ImprovementMemory
 from .persona import PersonaError, list_personas, load_persona, modelfile_text
 from .watchdog import watch as watch_stream
 
-COMMANDS = ("run", "fork", "persona", "audit", "doctor", "watchdog")
+COMMANDS = ("run", "fork", "persona", "crumbs", "audit", "doctor", "watchdog")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -90,6 +91,16 @@ def build_parser() -> argparse.ArgumentParser:
     persona.add_argument("--base-model", default="llama3.2:1b",
                          help="FROM model for the Modelfile")
 
+    crumbs = subparsers.add_parser("crumbs", help="find what has gone stale in a tree")
+    crumbs.add_argument("roots", nargs="*", default=["."], help="directories to scan")
+    crumbs.add_argument("--days", type=int, default=90,
+                        help="age in days before a file counts as stale")
+    crumbs.add_argument("--events", type=Path, default=None,
+                        help="append JSON lines here, for an event bus")
+    crumbs.add_argument("--json", action="store_true", help="print one JSON report")
+    crumbs.add_argument("--fail-on-found", action="store_true",
+                        help="exit 1 when any crumb is found")
+
     audit = subparsers.add_parser("audit", help="inventory and de-duplicate files")
     audit.add_argument("roots", nargs="*", default=["."], help="directories to scan")
     audit.add_argument("--report", type=Path, default=Path("MOLT_INVENTORY.md"))
@@ -122,6 +133,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_fork(parsed)
     if parsed.command == "persona":
         return _cmd_persona(parsed)
+    if parsed.command == "crumbs":
+        return _cmd_crumbs(parsed)
     if parsed.command == "audit":
         return _cmd_audit(parsed)
     if parsed.command == "doctor":
@@ -339,6 +352,25 @@ def _cmd_persona(args: argparse.Namespace) -> int:
         return 0
 
     print(text)
+    return 0
+
+
+def _cmd_crumbs(args: argparse.Namespace) -> int:
+    roots = [Path(root) for root in (args.roots or ["."])]
+    report = scan_crumbs(roots, days=args.days)
+
+    if args.json:
+        print(json.dumps(report.as_dict(), indent=2, ensure_ascii=True))
+    else:
+        print(report.text())
+
+    if args.events:
+        written = write_events(report, args.events)
+        if not args.json:
+            print(f"events: {written} written to {args.events}")
+
+    if args.fail_on_found and not report.clean:
+        return 1
     return 0
 
 
