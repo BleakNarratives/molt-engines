@@ -10,6 +10,7 @@ Public surface::
 
 from .config import Config
 from .engine import Attempt, MoltEngine, RunReport
+from .fork import Fork, ForkError, ForkReport, PromptForker
 from .llm import DryRunLLM, LLMError, OllamaClient
 from .memory import ImprovementMemory
 
@@ -19,10 +20,14 @@ __all__ = [
     "Attempt",
     "Config",
     "DryRunLLM",
+    "Fork",
+    "ForkError",
+    "ForkReport",
     "ImprovementMemory",
     "LLMError",
     "MoltEngine",
     "OllamaClient",
+    "PromptForker",
     "RunReport",
     "__version__",
 ]

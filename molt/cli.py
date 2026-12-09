@@ -3,6 +3,7 @@
     python -m molt run "task" --iters 3
     python -m molt run --file path/to/code.py
     python -m molt run --self
+    python -m molt fork --from-log --n 5 --out forks/
     python -m molt audit . --report MOLT_INVENTORY.md
     python -m molt doctor
     some_command | python -m molt watchdog
@@ -23,11 +24,12 @@ from . import __version__
 from .audit import inventory_markdown, scan
 from .config import Config
 from .engine import Attempt, MoltEngine
+from .fork import ForkError, PromptForker, baseline_from_log
 from .llm import DryRunLLM, OllamaClient
 from .memory import ImprovementMemory
 from .watchdog import watch as watch_stream
 
-COMMANDS = ("run", "audit", "doctor", "watchdog")
+COMMANDS = ("run", "audit", "fork", "doctor", "watchdog")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -52,6 +54,25 @@ def build_parser() -> argparse.ArgumentParser:
                      help="use the deterministic stub backend (no model call)")
     run.add_argument("--json", action="store_true", help="print one JSON report")
     run.add_argument("--log-dir", type=Path, default=None, help="memory directory")
+
+    fork = subparsers.add_parser("fork", help="generate prompt forks from a baseline")
+    fork.add_argument("--prompt", help="baseline prompt text")
+    fork.add_argument("--file", type=Path, help="read the baseline prompt from a file")
+    fork.add_argument("--from-log", action="store_true",
+                      help="use the best task in the improvement log (default)")
+    fork.add_argument("--task", default="",
+                      help="log selector: a task key, or text to match in the task")
+    fork.add_argument("--n", type=int, default=5, help="number of forks")
+    fork.add_argument("--topic", default="", help="optional topic or domain")
+    fork.add_argument("--audience", default="", help="optional target audience")
+    fork.add_argument("--model", default=None, help="Ollama model name")
+    fork.add_argument("--host", default=None, help="Ollama base URL")
+    fork.add_argument("--log-dir", type=Path, default=None, help="memory directory")
+    fork.add_argument("--out", type=Path, default=None,
+                      help="write forks.json and forks.md into this directory")
+    fork.add_argument("--json", action="store_true", help="print one JSON report")
+    fork.add_argument("--show-prompt", action="store_true",
+                      help="print the filled forking prompt, call no model")
 
     audit = subparsers.add_parser("audit", help="inventory and de-duplicate files")
     audit.add_argument("roots", nargs="*", default=["."], help="directories to scan")
@@ -81,6 +102,8 @@ def main(argv: list[str] | None = None) -> int:
     parsed = build_parser().parse_args(args)
     if parsed.command == "run":
         return _cmd_run(parsed)
+    if parsed.command == "fork":
+        return _cmd_fork(parsed)
     if parsed.command == "audit":
         return _cmd_audit(parsed)
     if parsed.command == "doctor":
@@ -151,6 +174,70 @@ def _print_report(report, offline: bool = False) -> None:
     print("\nBEST OUTPUT\n")
     print(report.best_output or "(none)")
     print()
+
+
+def _cmd_fork(args: argparse.Namespace) -> int:
+    config = Config.from_env(model=args.model, ollama_host=args.host, log_dir=args.log_dir)
+    baseline = ""
+    source: dict = {}
+
+    if args.prompt:
+        baseline = args.prompt
+    elif args.file:
+        path = Path(args.file)
+        if not path.exists():
+            print(f"error: file not found: {path}", file=sys.stderr)
+            return 2
+        baseline = path.read_text(encoding="utf-8", errors="ignore")
+    else:
+        memory = ImprovementMemory(config.memory_path)
+        try:
+            baseline, source = baseline_from_log(memory, args.task)
+        except ForkError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            print("hint: pass --prompt, --file, or run the engine first", file=sys.stderr)
+            return 2
+        if not args.json:
+            print(f"baseline from log: score {float(source.get('score', 0)):.2f} "
+                  f"at {source.get('timestamp', '?')}")
+
+    forker = PromptForker(
+        OllamaClient(host=config.ollama_host, model=config.model, timeout=config.timeout)
+    )
+
+    if args.show_prompt:
+        try:
+            print(forker.build(baseline, args.n, args.topic, args.audience))
+        except ForkError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        return 0
+
+    try:
+        report = forker.generate(baseline, args.n, args.topic, args.audience)
+    except ForkError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(report.as_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(f"\nforks: {len(report.forks)} | model: {report.model or config.model}")
+        for fork in report.forks:
+            print(f"  {fork.score:>4.1f}/10  {fork.name}  [{fork.type or 'untyped'}]")
+        if report.top_five:
+            print("\n top five: " + ", ".join(report.top_five))
+
+    if args.out:
+        out_dir = Path(args.out)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "forks.json").write_text(
+            json.dumps(report.as_dict(), indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        (out_dir / "forks.md").write_text(report.markdown(), encoding="utf-8")
+        print(f"\nwritten: {out_dir / 'forks.json'} and {out_dir / 'forks.md'}")
+
+    return 0
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
