@@ -28,7 +28,8 @@ molt/
   engine.py       the improvement loop, RunReport
   memory.py       append-only JSONL improvement store
   audit.py        inventory, near-duplicate grouping, staging
-  crumbs.py       staleness scanner (stale files, markers, device paths)
+  crumbs.py       staleness scanner, attention signal, proposals, rater hook
+  snapshot.py     capture a tree and restore it (zip + manifest)
   tui.py          greenhouse TUI (curses) and the pure frame renderer
   watchdog.py     traceback stream filter with diagnosis
   fork.py         prompt forking engine (parent -> N child prompts)
@@ -299,12 +300,59 @@ reports five things:
 | `device_path` | `/storage/emulated/0`, `/data/data/com.termux`, `/sdcard/` — will not exist on another device |
 | `duplicate` | two or more files with the same bytes |
 | `broken_syntax` | a `.py` file that does not compile |
+| `overlooked` | a file the swarm stopped returning to (needs a touch log) |
+| `rater:NAME` | a finding handed in by an outside checker |
 
 ```bash
 python -m molt crumbs . --days 120
-python -m molt crumbs . --events events.jsonl     # JSON lines, one per crumb + summary
+python -m molt crumbs . --events events.jsonl     # crumbs, proposals, summary
 python -m molt crumbs . --json --fail-on-found    # CI use
+python -m molt crumbs . --proposals 5             # what MoLT should work on
 ```
+
+### Attention, not just age
+
+A file can be old and still in use. A file can be new and already abandoned.
+The recency-bias signal needs a record of attention, so `crumbs` reads an
+optional JSON-lines touch log:
+
+```json
+{"path": "pkg/parser.py", "ts": "2026-12-01T10:00:00Z"}
+```
+
+`--touches FILE` folds it in. The window is `--abandoned-days` (default 180),
+measured back from the **newest** entry in the log, not from today. That way an
+idle week does not turn the whole tree red. A file that has a touch record
+older than the window is labelled `overlooked`, even if its mtime is recent.
+Files with no touch record are not judged; silence is not evidence.
+
+The touch log is the seam for every other tool in the swarm. Dangle, mini, or
+any agent can append one line when it works on a file.
+
+### Raters
+
+`--rater NAME=COMMAND` runs an outside checker and folds its findings in. The
+command runs through the shell, and must print one JSON object per line:
+
+```json
+{"path": "pkg/parser.py", "detail": "Dangle 3/10: weak structure", "line": 12}
+```
+
+A failing rater becomes a note in the report, never a crash. Findings appear as
+`rater:NAME` crumbs and take part in the proposals like any other crumb.
+
+### Proposals into MoLT
+
+Findings become `molt.proposal` records: one per path, most urgent first
+(broken syntax, then stale or overlooked, then raters, then the rest).
+
+```bash
+python -m molt run --from-crumbs --iters 3     # improve the top proposal
+```
+
+That closes the chain: **crumbs find it -> MoLT improves it -> memory records
+it -> fork turns the result into child prompts.** Each step writes JSON, so a
+bus can watch the whole line without a new parser.
 
 It is portable by design: roots are arguments, nothing device-specific is
 baked in, and overlapping roots are counted once. The event stream is flat
@@ -319,7 +367,32 @@ archive's mtime, so a restored tree can look stale or fresh for the wrong
 reason. Re-copy with `cp -p` removed, or treat the first scan after a restore
 as a baseline.
 
-## 14. Greenhouse TUI
+## 14. Snapshots and rollback
+
+`molt/snapshot.py` captures a tree before anything changes it. A snapshot is a
+zip with a manifest: path, SHA-256 and size for every file.
+
+```bash
+python -m molt snapshot create . --label before-molt --out .molt/snapshots
+python -m molt snapshot list
+python -m molt snapshot restore snap-20261209-155123-before-molt --apply
+```
+
+Safety rules, all enforced and tested:
+
+* restore is a **dry run** unless `--apply` is passed;
+* a file that changed since the snapshot is **blocked**, not overwritten,
+  unless `--force` is passed;
+* restore never deletes a file that was not in the snapshot;
+* a manifest path that escapes the target root is refused (zip-slip guard);
+* archive bytes that do not match the manifest digest are skipped;
+* the snapshot folder is never included in a new snapshot.
+
+The default location is `.molt/snapshots/`, which is gitignored. The current
+tree has no automatic snapshot step yet: run `snapshot create` before a bulk
+pass, then restore if the pass makes things worse.
+
+## 15. Greenhouse TUI
 
 `molt/tui.py` is a full-screen view of the engine. It is not a chat box. You
 plant a task and watch the rings grow up the trunk. The newest ring is at the
@@ -359,7 +432,7 @@ Limits: the bars in `--preview` are flat because the dry-run backend returns
 the same stub every ring. Real spread needs a real model. Mouse input and
 scrollback are not implemented; this is a keyboard screen.
 
-## 15. Milestone log
+## 16. Milestone log
 
 * 2026-12-09 — unpacked the 33-file staging zip into `molt_staging/`, hashed
   and syntax-checked every file, found 4 non-compiling Python variants.
@@ -386,3 +459,8 @@ scrollback are not implemented; this is a keyboard screen.
   pure `render_frame` for tests. 117 tests pass. Verified the curses screen
   through a pseudo-terminal (drew, accepted `q`, exit 0) and checked the
   preview frame by eye. No real model in the loop, so scores are flat.
+* 2026-12-09 — turned the crumb catcher into a hand-off: attention window with
+  a touch log (`overlooked`), external raters (`--rater NAME=CMD`), proposals,
+  and `run --from-crumbs`. Added snapshots with dry-run restore, force, and
+  zip-slip and digest guards. 140 tests pass. Snapshot cycle and the
+  crumbs-to-MoLT chain were run by hand on a temp tree.

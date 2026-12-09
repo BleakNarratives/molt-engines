@@ -22,15 +22,31 @@ from pathlib import Path
 from . import __version__
 from .audit import inventory_markdown, scan
 from .config import Config
-from .crumbs import scan_crumbs, write_events
+from .crumbs import (
+    load_touches,
+    proposal_task,
+    run_raters,
+    scan_crumbs,
+    write_events,
+)
 from .engine import Attempt, MoltEngine
 from .fork import ForkError, PromptForker, baseline_from_log
 from .llm import DryRunLLM, LLMError, build_client
 from .memory import ImprovementMemory
 from .persona import PersonaError, list_personas, load_persona, modelfile_text
+from .snapshot import (
+    DEFAULT_DIR as SNAPSHOT_DIR,
+    SnapshotError,
+    create_snapshot,
+    list_snapshots,
+    resolve_snapshot,
+    restore_snapshot,
+)
 from .watchdog import watch as watch_stream
 
-COMMANDS = ("run", "fork", "persona", "crumbs", "tui", "audit", "doctor", "watchdog")
+COMMANDS = (
+    "run", "fork", "persona", "crumbs", "snapshot", "tui", "audit", "doctor", "watchdog"
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -60,6 +76,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="use the deterministic stub backend (no model call)")
     run.add_argument("--json", action="store_true", help="print one JSON report")
     run.add_argument("--log-dir", type=Path, default=None, help="memory directory")
+    run.add_argument("--from-crumbs", action="store_true",
+                     help="improve the most urgent crumb in the tree")
+    run.add_argument("--crumbs-days", type=int, default=90,
+                     help="staleness window for --from-crumbs")
 
     fork = subparsers.add_parser("fork", help="generate prompt forks from a baseline")
     fork.add_argument("--prompt", help="baseline prompt text")
@@ -100,6 +120,36 @@ def build_parser() -> argparse.ArgumentParser:
     crumbs.add_argument("--json", action="store_true", help="print one JSON report")
     crumbs.add_argument("--fail-on-found", action="store_true",
                         help="exit 1 when any crumb is found")
+    crumbs.add_argument("--touches", type=Path, default=None,
+                        help="JSON-lines touch log; flags files the swarm stopped using")
+    crumbs.add_argument("--abandoned-days", type=int, default=180,
+                        help="attention window for --touches")
+    crumbs.add_argument("--rater", action="append", default=[],
+                        help="external checker as NAME=COMMAND, repeatable")
+    crumbs.add_argument("--proposals", type=int, default=0,
+                        help="print the top N proposals")
+
+    snap = subparsers.add_parser("snapshot", help="capture a tree, restore it later")
+    snap_sub = snap.add_subparsers(dest="snapshot_action", required=True)
+
+    snap_create = snap_sub.add_parser("create", help="write a snapshot zip")
+    snap_create.add_argument("paths", nargs="*", default=["."])
+    snap_create.add_argument("--out", type=Path, default=SNAPSHOT_DIR)
+    snap_create.add_argument("--root", type=Path, default=Path("."))
+    snap_create.add_argument("--label", default="")
+
+    snap_list = snap_sub.add_parser("list", help="list snapshots")
+    snap_list.add_argument("--out", type=Path, default=SNAPSHOT_DIR)
+
+    snap_restore = snap_sub.add_parser("restore", help="compare or write a snapshot back")
+    snap_restore.add_argument("name", help="snapshot name or path")
+    snap_restore.add_argument("--out", type=Path, default=SNAPSHOT_DIR)
+    snap_restore.add_argument("--to", type=Path, default=Path("."))
+    snap_restore.add_argument("--apply", action="store_true",
+                              help="write files; without this it is a dry run")
+    snap_restore.add_argument("--force", action="store_true",
+                              help="overwrite files that changed since the snapshot")
+    snap_restore.add_argument("--json", action="store_true")
 
     tui = subparsers.add_parser("tui", help="greenhouse: watch a task grow")
     tui.add_argument("--offline", action="store_true",
@@ -145,6 +195,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_persona(parsed)
     if parsed.command == "crumbs":
         return _cmd_crumbs(parsed)
+    if parsed.command == "snapshot":
+        return _cmd_snapshot(parsed)
     if parsed.command == "tui":
         return _cmd_tui(parsed)
     if parsed.command == "audit":
@@ -166,7 +218,16 @@ def _cmd_run(args: argparse.Namespace) -> int:
     iterations = args.iters or config.iterations
 
     task = " ".join(args.task).strip()
-    if args.self_improve:
+    if args.from_crumbs:
+        crumbs_report = scan_crumbs(["."], days=args.crumbs_days)
+        picked = proposal_task(crumbs_report)
+        if picked is None:
+            print("error: the crumb catcher found nothing to work on", file=sys.stderr)
+            return 2
+        source_path, task = picked
+        if not args.json:
+            print(f"from crumbs: {source_path}")
+    elif args.self_improve:
         source = Path(__file__).with_name("engine.py").read_text(encoding="utf-8")
         task = (
             "Improve this code — name concrete weaknesses and give specific "
@@ -369,12 +430,38 @@ def _cmd_persona(args: argparse.Namespace) -> int:
 
 def _cmd_crumbs(args: argparse.Namespace) -> int:
     roots = [Path(root) for root in (args.roots or ["."])]
-    report = scan_crumbs(roots, days=args.days)
+
+    touches = None
+    if args.touches:
+        try:
+            touches = load_touches(args.touches)
+        except OSError as exc:
+            print(f"error: cannot read touch log: {exc}", file=sys.stderr)
+            return 2
+
+    rater_crumbs, rater_notes = run_raters(args.rater or [])
+    report = scan_crumbs(
+        roots,
+        days=args.days,
+        touches=touches,
+        abandoned_days=args.abandoned_days,
+    )
+    report.crumbs.extend(rater_crumbs)
+    report.crumbs.sort(key=lambda crumb: (crumb.kind, crumb.path, crumb.line))
+    report.rater_notes.extend(rater_notes)
 
     if args.json:
         print(json.dumps(report.as_dict(), indent=2, ensure_ascii=True))
     else:
         print(report.text())
+
+    if args.proposals and not args.json:
+        print("proposals")
+        for proposal in report.proposals(args.proposals):
+            print(
+                f"  {proposal['priority']:>2}  {proposal['action']:<7} "
+                f"{proposal['path']}  {proposal['reason']}"
+            )
 
     if args.events:
         written = write_events(report, args.events)
@@ -398,6 +485,49 @@ def _cmd_tui(args: argparse.Namespace) -> int:
         ))
         return 0
     return run_tui(offline=args.offline, iterations=args.iters, persona=args.persona)
+
+
+def _cmd_snapshot(args: argparse.Namespace) -> int:
+    if args.snapshot_action == "create":
+        try:
+            snapshot = create_snapshot(
+                args.paths or ["."], out_dir=args.out, label=args.label, root=args.root
+            )
+        except SnapshotError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(f"snapshot: {snapshot.archive}")
+        print(f"files: {len(snapshot.entries)} | bytes: {snapshot.total_bytes}")
+        print(f"restore with: python -m molt snapshot restore {snapshot.name}")
+        return 0
+
+    if args.snapshot_action == "list":
+        snapshots = list_snapshots(args.out)
+        if not snapshots:
+            print(f"no snapshots in {args.out}")
+            return 0
+        for snapshot in snapshots:
+            label = f"  {snapshot.label}" if snapshot.label else ""
+            print(
+                f"{snapshot.name:<34} {len(snapshot.entries):>4} files  "
+                f"{snapshot.created}{label}"
+            )
+        return 0
+
+    try:
+        snapshot = resolve_snapshot(args.name, args.out)
+        report = restore_snapshot(
+            snapshot, target_root=args.to, apply=args.apply, force=args.force
+        )
+    except SnapshotError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(report.as_dict(), indent=2))
+    else:
+        print(report.text())
+    return 0
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:

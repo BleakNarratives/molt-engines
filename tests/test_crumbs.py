@@ -2,9 +2,16 @@
 
 import json
 import os
+import sys
 import time
 
-from molt.crumbs import scan_crumbs, write_events
+from molt.crumbs import (
+    load_touches,
+    proposal_task,
+    run_raters,
+    scan_crumbs,
+    write_events,
+)
 
 
 def age(path, days):
@@ -130,12 +137,123 @@ def test_events_are_json_lines(tmp_path):
     written = write_events(report, target)
     rows = [json.loads(line) for line in target.read_text().splitlines()]
 
-    assert written == len(rows) == len(report.crumbs) + 1
+    expected = len(report.crumbs) + len(report.proposals()) + 1
+    assert written == len(rows) == expected
     assert rows[0]["type"] == "molt.crumb"
     assert rows[0]["kind"] == "marker"
     assert rows[-1]["type"] == "molt.crumb_summary"
     assert rows[-1]["counts"]["marker"] == 1
     assert "ts" in rows[-1]
+
+
+def test_events_include_proposals_before_the_summary(tmp_path):
+    (tmp_path / "x.py").write_text("# TODO fix\n", encoding="utf-8")
+    report = scan_crumbs([tmp_path])
+    types = [event["type"] for event in report.events()]
+    assert "molt.proposal" in types
+    assert types[-1] == "molt.crumb_summary"
+
+
+def test_proposals_are_unique_and_most_urgent_first(tmp_path):
+    (tmp_path / "bad.py").write_text("def f():\npass\n", encoding="utf-8")
+    (tmp_path / "notes.py").write_text("# TODO one\n# TODO two\n", encoding="utf-8")
+    report = scan_crumbs([tmp_path])
+    proposals = report.proposals()
+    paths = [item["path"] for item in proposals]
+    assert len(paths) == len(set(paths))
+    assert proposals[0]["kind"] == "broken_syntax"
+    assert proposals[0]["action"] == "repair"
+
+
+def test_proposals_respect_the_limit(tmp_path):
+    for index in range(4):
+        (tmp_path / f"bad{index}.py").write_text("def f():\npass\n", encoding="utf-8")
+    report = scan_crumbs([tmp_path])
+    assert len(report.proposals(limit=2)) == 2
+    assert report.proposals(limit=0) == []
+
+
+def test_load_touches_reads_iso_and_epoch(tmp_path):
+    log = tmp_path / "touches.jsonl"
+    log.write_text(
+        '{"path": "a.py", "ts": "2026-01-01T00:00:00Z"}\n'
+        '{"file": "b.py", "ts": 1767225600}\n'
+        "not json\n"
+        '{"path": "c.py"}\n',
+        encoding="utf-8",
+    )
+    touches = load_touches(log)
+    assert touches["a.py"] > 0
+    assert touches["b.py"] == 1767225600.0
+    assert "c.py" not in touches
+
+
+def test_overlooked_uses_attention_not_age(tmp_path):
+    (tmp_path / "used.py").write_text("print(1)\n", encoding="utf-8")
+    (tmp_path / "ignored.py").write_text("print(2)\n", encoding="utf-8")
+    base = 2_000_000_000.0
+    touches = {"used.py": base, "ignored.py": base - 300 * 86400}
+
+    report = scan_crumbs(
+        [tmp_path], days=90, touches=touches, abandoned_days=180, now=base
+    )
+    overlooked = [crumb.path for crumb in report.crumbs if crumb.kind == "overlooked"]
+    assert any("ignored.py" in path for path in overlooked)
+    assert not any("used.py" in path for path in overlooked)
+    assert report.attention_days == 180
+
+
+def test_no_touch_log_means_no_overlooked_crumbs(tmp_path):
+    (tmp_path / "x.py").write_text("print(1)\n", encoding="utf-8")
+    report = scan_crumbs([tmp_path])
+    assert "overlooked" not in report.counts
+    assert report.attention_days == 0
+
+
+def test_rater_findings_are_folded_in(tmp_path):
+    script = tmp_path / "rater.py"
+    script.write_text(
+        "import json\n"
+        'print(json.dumps({"path": "x.py", "detail": "Dangle 3/10"}))\n',
+        encoding="utf-8",
+    )
+    crumbs, notes = run_raters([f"dangle={sys.executable} {script}"])
+
+    assert [crumb.kind for crumb in crumbs] == ["rater:dangle"]
+    assert crumbs[0].detail == "Dangle 3/10"
+    assert notes == []
+
+
+def test_failing_rater_becomes_a_note(tmp_path):
+    script = tmp_path / "broken.py"
+    script.write_text("import sys\nprint('boom', file=sys.stderr)\nsys.exit(2)\n", encoding="utf-8")
+    crumbs, notes = run_raters([f"mini={sys.executable} {script}"])
+
+    assert crumbs == []
+    assert notes and "exit 2" in notes[0]
+
+
+def test_bad_rater_spec_is_a_note():
+    crumbs, notes = run_raters(["no equals sign"])
+    assert crumbs == []
+    assert "want name=command" in notes[0]
+
+
+def test_proposal_task_reads_the_file(tmp_path):
+    path = tmp_path / "bad.py"
+    path.write_text("def f():\npass\n", encoding="utf-8")
+    result = proposal_task(scan_crumbs([tmp_path]))
+
+    assert result is not None
+    name, task = result
+    assert name.endswith("bad.py")
+    assert "crumb catcher flagged" in task
+    assert "def f()" in task
+
+
+def test_proposal_task_is_none_when_clean(tmp_path):
+    (tmp_path / "ok.py").write_text("print(1)\n", encoding="utf-8")
+    assert proposal_task(scan_crumbs([tmp_path])) is None
 
 
 def test_summary_reports_scanned_and_days(tmp_path):
