@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# MoLT runtime output
+.molt/
+*.jsonl
+.molt_backup_*
+
+# Unpacked copy of molt_staging_20261209.zip; the zip is the reference copy
+molt_staging/
