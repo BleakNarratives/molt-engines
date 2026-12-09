@@ -64,7 +64,8 @@ python -m molt run "Explain black hole entropy" --iters 3
 
 A real backend needs a second model for scoring. The engine refuses a judge
 that is the writer, unless you pass `--allow-self-judge`, which records the
-risk in the run manifest.
+risk in the run manifest. The TUI has the same rule:
+`molt tui --judge-model NAME`.
 
 A free-tier key is still a key. Free endpoints have rate limits, and some log
 requests for training. Read the provider's terms before sending private code.
@@ -89,7 +90,7 @@ The manifest holds no API key.
 python -m pytest -q
 ```
 
-176 tests, no network, no model. They cover the engine, scoring, forks,
+181 tests, no network, no model. They cover the engine, scoring, forks,
 personas, crumbs, snapshots, both TUI renderers and the prompt snippet.
 
 ## Status

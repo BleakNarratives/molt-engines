@@ -6,7 +6,7 @@ version. This file is the one that saves you an hour.
 ## State
 
 - Python 3.10+, standard library only. No runtime dependencies.
-- 176 tests, no network. Run `.venv/bin/python -m pytest -q`. Pytest lives in
+- 181 tests, no network. Run `.venv/bin/python -m pytest -q`. Pytest lives in
   `.venv`; there is no requirements file.
 - `main` is pushed to `BleakNarratives/molt-engines`. `origin` is not set in
   this workspace, so add it or push by URL.
@@ -49,7 +49,8 @@ python -m molt doctor
 - **Offline scores are flat.** `DryRunLLM` returns a stub. A flat bar is not a
   bug in scoring.
 - **A real backend needs two models.** Writer and judge must differ, or pass
-  `--allow-self-judge`. The manifest records `self_judged: true`.
+  `--allow-self-judge`. The manifest records `self_judged: true`. This applies
+  to `molt tui` too: use `--judge-model NAME`, or the screen refuses to open.
 - **Curses needs a TTY.** Test the screen through `script -qec`, not a plain
   pipe. `--preview` covers layout without a terminal.
 - **Dry-run replay matches ring 1 only.** The stub counts calls, so ring 2

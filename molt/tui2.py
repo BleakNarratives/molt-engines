@@ -42,6 +42,7 @@ from typing import Any, Callable, Optional
 from .config import Config
 from .crumbs import CrumbReport, scan_crumbs
 from .engine import Attempt, MoltEngine
+from .judge import build_judge
 from .llm import DryRunLLM, LLMError, build_client
 from .memory import ImprovementMemory
 from .persona import PersonaError, load_persona
@@ -666,6 +667,8 @@ def make_engine_factory(
     config: Config,
     persona_text: str = "",
     offline: bool = False,
+    allow_self_judge: bool = False,
+    seed: Optional[int] = None,
 ) -> Callable[[Callable[[Attempt], None]], MoltEngine]:
     def factory(on_attempt: Callable[[Attempt], None]) -> MoltEngine:
         llm = DryRunLLM() if offline else build_client(
@@ -675,13 +678,19 @@ def make_engine_factory(
             timeout=config.timeout,
             api_base=config.api_base,
             api_key=config.api_key,
+            temperature=config.temperature,
         )
+        judge = None if offline else build_judge(config, llm)
         return MoltEngine(
             llm,
+            judge=judge,
             memory=ImprovementMemory(config.memory_path),
             iterations=config.iterations,
             persona=persona_text,
             on_attempt=on_attempt,
+            run_dir=config.runs_dir,
+            allow_self_judge=allow_self_judge,
+            seed=seed,
         )
 
     return factory
@@ -719,12 +728,18 @@ def run(
     offline: bool = False,
     iterations: Optional[int] = None,
     persona: Optional[str] = None,
+    judge_model: Optional[str] = None,
+    allow_self_judge: bool = False,
+    seed: Optional[int] = None,
 ) -> int:
     import curses
 
-    config = Config.from_env(persona=persona)
-    if iterations is not None:
-        config = Config.from_env(persona=persona, iterations=iterations)
+    config = Config.from_env(
+        persona=persona,
+        iterations=iterations,
+        judge_model=judge_model,
+        seed=seed,
+    )
 
     persona_text = ""
     if config.persona:
@@ -736,15 +751,19 @@ def run(
 
     if not offline:
         try:
-            build_client(
+            llm = build_client(
                 config.backend,
                 host=config.ollama_host,
                 model=config.model,
                 timeout=config.timeout,
                 api_base=config.api_base,
                 api_key=config.api_key,
+                temperature=config.temperature,
             )
-        except LLMError as exc:
+            judge = build_judge(config, llm)
+            MoltEngine(llm, judge=judge, iterations=1,
+                       allow_self_judge=allow_self_judge, seed=seed)
+        except (LLMError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
 
@@ -752,7 +771,10 @@ def run(
                       persona=config.persona)
     app = WorkbenchApp(
         state,
-        make_engine_factory(config, persona_text, offline),
+        make_engine_factory(
+            config, persona_text, offline,
+            allow_self_judge=allow_self_judge, seed=seed,
+        ),
         iterations=config.iterations,
     )
     try:
@@ -776,6 +798,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--height", type=int, default=30, help="preview height")
     parser.add_argument("--tab", type=int, default=1, choices=(1, 2, 3, 4))
     parser.add_argument("--splash", action="store_true", help="preview the splash")
+    parser.add_argument("--judge-model", default=None,
+                        help="separate model for scoring")
+    parser.add_argument("--allow-self-judge", action="store_true",
+                        help="let the writer model judge itself")
+    parser.add_argument("--seed", type=int, default=None, help="base seed")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
 
     if args.preview:
@@ -787,7 +814,14 @@ def main(argv: Optional[list[str]] = None) -> int:
             iterations=args.iters or 3,
         ))
         return 0
-    return run(offline=args.offline, iterations=args.iters, persona=args.persona)
+    return run(
+        offline=args.offline,
+        iterations=args.iters,
+        persona=args.persona,
+        judge_model=args.judge_model,
+        allow_self_judge=args.allow_self_judge,
+        seed=args.seed,
+    )
 
 
 if __name__ == "__main__":

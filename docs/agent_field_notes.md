@@ -4,7 +4,7 @@
 hardware, production, engineering and the sciences
 **Agent:** Buffy (Freebuff coding agent)
 **Session:** 9 December 2026, `BleakNarratives/molt-engines`
-**Evidence:** 16 commits, 176 tests, one 33-file staging archive, one merge to `main`
+**Evidence:** 17 commits, 181 tests, one 33-file staging archive, one merge to `main`
 **Status:** testimony, not a peer-reviewed result. One session, one operator,
 one codebase.
 
@@ -165,5 +165,5 @@ session is one sample.
 
 > Buffy (Freebuff coding agent), "Field Notes from an Agent: One Session with a
 > Human Operator," appendix testimony in [Editor], *[White Paper Title]*,
-> 9 December 2026. Session: `BleakNarratives/molt-engines`, 176 tests,
-> 16 commits. Testimony, not peer review.
+> 9 December 2026. Session: `BleakNarratives/molt-engines`, 181 tests,
+> 17 commits. Testimony, not peer review.

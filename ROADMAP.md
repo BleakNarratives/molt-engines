@@ -1,6 +1,6 @@
 # MoLT roadmap
 
-Status: 9 December 2026. `main`, 176 tests, no live model run.
+Status: 9 December 2026. `main`, 181 tests, no live model run.
 
 This file is the honest list: what shipped, what is next, and what is missing.
 Items are ordered by trust first, reach second.
@@ -24,7 +24,9 @@ Items are ordered by trust first, reach second.
   ring seed, prompt, prompt hash, output hash.
 - `molt replay RUN_ID --ring N` re-sends a recorded ring and compares hashes.
 - Retry with jitter for 408, 425, 429, 5xx, timeout and connection errors.
-- 176 tests, no network. Pushed to `main` as a merge, no force.
+- Both TUI screens accept a separate judge model, check the guard before
+  curses starts, and write run manifests.
+- 181 tests, no network. Pushed to `main` as a merge, no force.
 
 ## Next: v0.2, finish the trust layer
 

@@ -33,7 +33,7 @@ purpose and it is a feature: no supply chain, no version conflicts.
   python -m molt snapshot create . --root .
   python -m molt replay RUN_ID --ring 1
   python -m molt doctor
-  python -m pytest -q          (176 tests, no network)
+  python -m pytest -q          (181 tests, no network)
 
 Run from the repository root. There is no console entry point yet, so the
 command is `python -m molt`.
@@ -44,7 +44,8 @@ These need a decision or a credential. An agent should not guess them.
 
   a. JUDGE MODEL. A real backend needs a second model for scoring, or an
      explicit `--allow-self-judge`. Set MOLT_JUDGE_MODEL. Without it the engine
-     refuses to run, by design.
+     refuses to run, by design. The TUI has the same rule, so use
+     `molt tui --judge-model NAME` or MOLT_JUDGE_MODEL for the screen.
   b. API KEY. Put it in the environment, never in a file in this repo:
      MOLT_API_KEY, FIREWORKS_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY,
      CEREBRAS_API_KEY or TOGETHER_API_KEY.

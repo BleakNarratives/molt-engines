@@ -34,9 +34,9 @@ from .fork import ForkError, PromptForker, baseline_from_log
 from .llm import DryRunLLM, LLMError, build_client
 from .memory import ImprovementMemory
 from .persona import PersonaError, list_personas, load_persona, modelfile_text
+from .judge import build_judge
 from .prompt import ps1_snippet
 from .runs import load_run, replay_ring
-from .scoring import LLMJudge
 from .snapshot import (
     DEFAULT_DIR as SNAPSHOT_DIR,
     SnapshotError,
@@ -185,6 +185,11 @@ def build_parser() -> argparse.ArgumentParser:
     tui.add_argument("--splash", action="store_true", help="preview the splash")
     tui.add_argument("--classic", action="store_true",
                      help="use the first greenhouse screen instead of the workbench")
+    tui.add_argument("--judge-model", default=None,
+                     help="separate model for scoring (or set MOLT_JUDGE_MODEL)")
+    tui.add_argument("--allow-self-judge", action="store_true",
+                     help="let the writer model judge itself")
+    tui.add_argument("--seed", type=int, default=None, help="base seed")
 
     prompt = subparsers.add_parser("prompt", help="print a ButtsCorp shell prompt")
     prompt.add_argument("--plain", action="store_true", help="no colour escapes")
@@ -306,22 +311,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
         except LLMError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
-        judge_llm = llm
-        if config.judge_model and config.judge_model != config.model:
-            try:
-                judge_llm = build_client(
-                    config.backend,
-                    host=config.ollama_host,
-                    model=config.judge_model,
-                    timeout=config.timeout,
-                    api_base=config.api_base,
-                    api_key=config.api_key,
-                    temperature=0.0,
-                )
-            except LLMError as exc:
-                print(f"error: {exc}", file=sys.stderr)
-                return 2
-        judge = LLMJudge(judge_llm)
+        try:
+            judge = build_judge(config, llm)
+        except LLMError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
 
     memory = ImprovementMemory(config.memory_path)
     try:
@@ -600,7 +594,14 @@ def _cmd_tui(args: argparse.Namespace) -> int:
                 persona=args.persona or "",
             ))
             return 0
-        return run_tui(offline=args.offline, iterations=args.iters, persona=args.persona)
+        return run_tui(
+            offline=args.offline,
+            iterations=args.iters,
+            persona=args.persona,
+            judge_model=args.judge_model,
+            allow_self_judge=args.allow_self_judge,
+            seed=args.seed,
+        )
 
     from .tui2 import preview as preview2, run as run_workbench
 
@@ -613,7 +614,14 @@ def _cmd_tui(args: argparse.Namespace) -> int:
             iterations=args.iters or 3,
         ))
         return 0
-    return run_workbench(offline=args.offline, iterations=args.iters, persona=args.persona)
+    return run_workbench(
+        offline=args.offline,
+        iterations=args.iters,
+        persona=args.persona,
+        judge_model=args.judge_model,
+        allow_self_judge=args.allow_self_judge,
+        seed=args.seed,
+    )
 
 
 def _cmd_prompt(args: argparse.Namespace) -> int:
