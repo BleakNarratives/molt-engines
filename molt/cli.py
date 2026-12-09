@@ -34,6 +34,7 @@ from .fork import ForkError, PromptForker, baseline_from_log
 from .llm import DryRunLLM, LLMError, build_client
 from .memory import ImprovementMemory
 from .persona import PersonaError, list_personas, load_persona, modelfile_text
+from .prompt import ps1_snippet
 from .snapshot import (
     DEFAULT_DIR as SNAPSHOT_DIR,
     SnapshotError,
@@ -45,7 +46,8 @@ from .snapshot import (
 from .watchdog import watch as watch_stream
 
 COMMANDS = (
-    "run", "fork", "persona", "crumbs", "snapshot", "tui", "audit", "doctor", "watchdog"
+    "run", "fork", "persona", "crumbs", "snapshot", "tui", "prompt",
+    "audit", "doctor", "watchdog",
 )
 
 
@@ -160,6 +162,16 @@ def build_parser() -> argparse.ArgumentParser:
                      help="print one frame and exit, no terminal needed")
     tui.add_argument("--width", type=int, default=100, help="preview width")
     tui.add_argument("--height", type=int, default=30, help="preview height")
+    tui.add_argument("--tab", type=int, default=1, choices=(1, 2, 3, 4),
+                     help="preview tab")
+    tui.add_argument("--splash", action="store_true", help="preview the splash")
+    tui.add_argument("--classic", action="store_true",
+                     help="use the first greenhouse screen instead of the workbench")
+
+    prompt = subparsers.add_parser("prompt", help="print a ButtsCorp shell prompt")
+    prompt.add_argument("--plain", action="store_true", help="no colour escapes")
+    prompt.add_argument("--write", type=Path, default=None,
+                        help="write the snippet to this file instead of stdout")
 
     audit = subparsers.add_parser("audit", help="inventory and de-duplicate files")
     audit.add_argument("roots", nargs="*", default=["."], help="directories to scan")
@@ -199,6 +211,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_snapshot(parsed)
     if parsed.command == "tui":
         return _cmd_tui(parsed)
+    if parsed.command == "prompt":
+        return _cmd_prompt(parsed)
     if parsed.command == "audit":
         return _cmd_audit(parsed)
     if parsed.command == "doctor":
@@ -474,17 +488,43 @@ def _cmd_crumbs(args: argparse.Namespace) -> int:
 
 
 def _cmd_tui(args: argparse.Namespace) -> int:
-    from .tui import preview, run as run_tui
+    if args.classic:
+        from .tui import preview, run as run_tui
+
+        if args.preview:
+            print(preview(
+                width=args.width,
+                height=args.height,
+                iterations=args.iters or 5,
+                persona=args.persona or "",
+            ))
+            return 0
+        return run_tui(offline=args.offline, iterations=args.iters, persona=args.persona)
+
+    from .tui2 import preview as preview2, run as run_workbench
 
     if args.preview:
-        print(preview(
+        print(preview2(
             width=args.width,
             height=args.height,
-            iterations=args.iters or 5,
-            persona=args.persona or "",
+            tab=args.tab - 1,
+            splash=args.splash,
+            iterations=args.iters or 3,
         ))
         return 0
-    return run_tui(offline=args.offline, iterations=args.iters, persona=args.persona)
+    return run_workbench(offline=args.offline, iterations=args.iters, persona=args.persona)
+
+
+def _cmd_prompt(args: argparse.Namespace) -> int:
+    snippet = ps1_snippet(color=not args.plain)
+    if args.write:
+        args.write.parent.mkdir(parents=True, exist_ok=True)
+        args.write.write_text(snippet, encoding="utf-8")
+        print(f"written: {args.write}")
+        print(f"then: source {args.write}")
+        return 0
+    print(snippet, end="")
+    return 0
 
 
 def _cmd_snapshot(args: argparse.Namespace) -> int:
