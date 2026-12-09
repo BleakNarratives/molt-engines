@@ -89,7 +89,7 @@ file seen through an overlapping root (`molt_staging` and `.`).
 | `puter_watchdog.py` | 52d6, 038b | 52d6 (2026-11-08) | 52d6 compiles; 038b does not | 52d6 became `watchdog.py` |
 | `watchdog_registry.py` | 3c2d | n/a | compiles, hardcoded Termux paths | not ported |
 | `test_*_watchdog.py` | 908c, f259 | n/a | tests for code outside this repo | left as reference |
-| `watchdog.sh`, `ccb_watchdog.sh` | n/a | — | reference only (need inotify, pgrep, device paths) | untouched |
+| `watchdog.sh`, `ccb_watchdog.sh` | n/a | n/a | reference only (need inotify, pgrep, device paths) | untouched |
 | `molt_optimizer.sh` | 2e2d | n/a | logs two fixed 2026 timestamps, does not optimise | untouched |
 | `recursive.json`, `inline_subschemas.*` | 4 | n/a | JSON Schema examples, valid JSON | untouched |
 
