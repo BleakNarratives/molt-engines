@@ -13,9 +13,13 @@ MOLT_API_KEY      API key for that service. Also read from FIREWORKS_API_KEY,
                   GROQ_API_KEY, OPENROUTER_API_KEY, CEREBRAS_API_KEY or
                   TOGETHER_API_KEY when MOLT_API_KEY is empty.
 MOLT_MODEL        Model name
+MOLT_JUDGE_MODEL  Separate model for scoring. Required for a real backend
+                  unless --allow-self-judge is passed.
 MOLT_PERSONA      Persona name or path (default none; see molt/personas/)
 MOLT_ITERS        Default ring count (default 3)
 MOLT_TIMEOUT      Per-request timeout in seconds (default 300)
+MOLT_TEMPERATURE  Sampling temperature (default 0.7)
+MOLT_SEED         Base seed. Each ring uses seed + ring - 1.
 MOLT_LOG_DIR      Directory for memory/log output (default .molt)
 """
 
@@ -31,6 +35,7 @@ DEFAULT_API_BASE = "https://api.fireworks.ai/inference/v1"
 DEFAULT_MODEL = "qwen2.5-coder:1.5b"
 DEFAULT_ITERS = 3
 DEFAULT_TIMEOUT = 300
+DEFAULT_TEMPERATURE = 0.7
 DEFAULT_LOG_DIR = ".molt"
 
 # Checked in this order when MOLT_API_KEY is empty.
@@ -54,6 +59,26 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+def _env_optional_int(name: str) -> int | None:
+    raw = os.environ.get(name)
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
 def _find_api_key() -> str:
     for name in KEY_VARIABLES:
         value = os.environ.get(name)
@@ -71,9 +96,12 @@ class Config:
     api_base: str = DEFAULT_API_BASE
     api_key: str = field(default="", repr=False)
     model: str = DEFAULT_MODEL
+    judge_model: str = ""
     persona: str = ""
     iterations: int = DEFAULT_ITERS
     timeout: int = DEFAULT_TIMEOUT
+    temperature: float = DEFAULT_TEMPERATURE
+    seed: int | None = None
     log_dir: Path = Path(DEFAULT_LOG_DIR)
 
     @classmethod
@@ -85,9 +113,12 @@ class Config:
             "api_base": os.environ.get("MOLT_API_BASE", DEFAULT_API_BASE),
             "api_key": _find_api_key(),
             "model": os.environ.get("MOLT_MODEL", DEFAULT_MODEL),
+            "judge_model": os.environ.get("MOLT_JUDGE_MODEL", ""),
             "persona": os.environ.get("MOLT_PERSONA", ""),
             "iterations": _env_int("MOLT_ITERS", DEFAULT_ITERS),
             "timeout": _env_int("MOLT_TIMEOUT", DEFAULT_TIMEOUT),
+            "temperature": _env_float("MOLT_TEMPERATURE", DEFAULT_TEMPERATURE),
+            "seed": _env_optional_int("MOLT_SEED"),
             "log_dir": Path(os.environ.get("MOLT_LOG_DIR", DEFAULT_LOG_DIR)),
         }
         values.update({key: value for key, value in overrides.items() if value is not None})
@@ -97,6 +128,11 @@ class Config:
     def memory_path(self) -> Path:
         """JSONL file that keeps every accepted improvement."""
         return Path(self.log_dir) / "improvements.jsonl"
+
+    @property
+    def runs_dir(self) -> Path:
+        """One JSON manifest per engine run."""
+        return Path(self.log_dir) / "runs"
 
     @property
     def uses_api(self) -> bool:

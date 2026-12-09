@@ -1,0 +1,111 @@
+MRD: MEATSUIT RUNDOWN
+MoLT, 9 December 2026
+Read this if you are the human who has to touch the machine.
+
+1. WHAT THIS IS
+----------------
+A recursive improvement engine. It writes an attempt, scores it, keeps the
+best, and repeats. Around that loop: a stale-code scanner ("crumb catcher"),
+prompt forking, snapshots, a shell prompt, and two terminal screens.
+
+Python 3.10+. Standard library only. No build step.
+
+2. WHAT YOU NEED
+----------------
+Required now:
+  - Python 3.10 or newer.
+  - Git, if you want history.
+  - pytest, only to run the tests. It is in .venv here. Not a runtime need.
+
+Optional, for a real model:
+  - Ollama with one model pulled, or
+  - an API key for any OpenAI-compatible service.
+
+There are no pip packages to install for the program itself. That is on
+purpose and it is a feature: no supply chain, no version conflicts.
+
+3. WHAT TO RUN
+--------------
+  python -m molt run "task" --iters 3 --offline
+  python -m molt tui --offline
+  python -m molt tui --preview --splash
+  python -m molt crumbs .
+  python -m molt snapshot create . --root .
+  python -m molt replay RUN_ID --ring 1
+  python -m molt doctor
+  python -m pytest -q          (176 tests, no network)
+
+Run from the repository root. There is no console entry point yet, so the
+command is `python -m molt`.
+
+4. WHAT NEEDS A HUMAN
+---------------------
+These need a decision or a credential. An agent should not guess them.
+
+  a. JUDGE MODEL. A real backend needs a second model for scoring, or an
+     explicit `--allow-self-judge`. Set MOLT_JUDGE_MODEL. Without it the engine
+     refuses to run, by design.
+  b. API KEY. Put it in the environment, never in a file in this repo:
+     MOLT_API_KEY, FIREWORKS_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY,
+     CEREBRAS_API_KEY or TOGETHER_API_KEY.
+  c. LIVE RUN. No real model call has been made in this repo. Someone with a
+     key or a local Ollama must run one and record the result. Until then,
+     every score is from a stub.
+  d. CI. There is no workflow file. Adding one needs a repo admin.
+  e. LICENSE. None exists. Pick one before other people use this.
+  f. DUPLICATES. `core/`, the root copies and `molt/` overlap. Removing the
+     archived copies is a human call. Nothing was deleted.
+  g. MERGE POLICY. The engine proposes. It does not push or deploy. Keep it
+     that way unless you decide otherwise.
+
+5. ENVIRONMENT VARIABLES
+------------------------
+  MOLT_BACKEND       ollama (default) or openai
+  MOLT_MODEL         model name
+  MOLT_JUDGE_MODEL   separate scoring model, required for trust
+  MOLT_API_BASE      OpenAI-compatible base URL
+  MOLT_API_KEY       key, or one of the provider names above
+  MOLT_OLLAMA_HOST   default http://127.0.0.1:11434
+  MOLT_ITERS         default ring count
+  MOLT_TIMEOUT       request timeout, seconds
+  MOLT_TEMPERATURE   sampling temperature, default 0.7
+  MOLT_SEED          base seed; ring N uses seed + N - 1
+  MOLT_LOG_DIR       default .molt
+
+6. WHAT IS SAVED, AND WHERE
+---------------------------
+  .molt/improvements.jsonl   accepted improvements, one JSON per line
+  .molt/runs/<run_id>.json   full manifest: model, endpoint, temperature,
+                             timeout, seed per ring, prompt, hashes
+  .molt/snapshots/           zip snapshots and manifests
+  .molt/ is gitignored. It can contain your task text and code. Treat it as
+  private. The manifest has no API key.
+
+7. WHAT IS NOT DONE
+-------------------
+  - No live model run.
+  - No CI, no packaging, no PyPI, no LICENSE.
+  - No token budget. Retries have jitter and a limit of three, but a long run
+    has no cost cap.
+  - Snapshot restore is not a full revert.
+  - No secret scanning or redaction.
+  - Windows is untested.
+  - The final banner was checked in preview, not in curses.
+
+8. KNOWN RISKS
+--------------
+  - Self-judged scores if someone passes --allow-self-judge and forgets.
+  - Prompt injection from file contents once generation reads whole files.
+  - Rate limits on free API tiers.
+  - One maintainer, no bus factor.
+
+9. WHERE TO READ MORE
+---------------------
+  README.md                  quick start and commands
+  ARCHITECTURE.md            design and limits
+  ROADMAP.md                 next work and gaps
+  QRD.md                     the short version for the next agent
+  docs/agent_field_notes.md  what this session was like
+
+Nothing here needs a human to stay running. The list in section 4 is the set
+of decisions that should not be automated.

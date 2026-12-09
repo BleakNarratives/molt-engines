@@ -35,6 +35,8 @@ from .llm import DryRunLLM, LLMError, build_client
 from .memory import ImprovementMemory
 from .persona import PersonaError, list_personas, load_persona, modelfile_text
 from .prompt import ps1_snippet
+from .runs import load_run, replay_ring
+from .scoring import LLMJudge
 from .snapshot import (
     DEFAULT_DIR as SNAPSHOT_DIR,
     SnapshotError,
@@ -46,7 +48,7 @@ from .snapshot import (
 from .watchdog import watch as watch_stream
 
 COMMANDS = (
-    "run", "fork", "persona", "crumbs", "snapshot", "tui", "prompt",
+    "run", "replay", "fork", "persona", "crumbs", "snapshot", "tui", "prompt",
     "audit", "doctor", "watchdog",
 )
 
@@ -54,7 +56,7 @@ COMMANDS = (
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="molt",
-        description="MoLT — recursive improvement engine",
+        description="MoLT: recursive improvement engine",
     )
     parser.add_argument("--version", action="version", version=f"molt {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -82,6 +84,22 @@ def build_parser() -> argparse.ArgumentParser:
                      help="improve the most urgent crumb in the tree")
     run.add_argument("--crumbs-days", type=int, default=90,
                      help="staleness window for --from-crumbs")
+    run.add_argument("--judge-model", default=None,
+                     help="separate model for scoring (or set MOLT_JUDGE_MODEL)")
+    run.add_argument("--allow-self-judge", action="store_true",
+                     help="let the writer model judge itself; recorded in the manifest")
+    run.add_argument("--seed", type=int, default=None,
+                     help="base seed; ring N uses seed + N - 1")
+    run.add_argument("--temperature", type=float, default=None,
+                     help="sampling temperature (default 0.7)")
+
+    replay = subparsers.add_parser("replay", help="re-send a recorded ring and compare hashes")
+    replay.add_argument("run", help="run id or path to a manifest JSON")
+    replay.add_argument("--ring", type=int, default=None,
+                        help="ring number (default: the best ring)")
+    replay.add_argument("--offline", action="store_true", help="use the dry-run stub")
+    replay.add_argument("--json", action="store_true", help="print one JSON result")
+    replay.add_argument("--log-dir", type=Path, default=None, help="memory directory")
 
     fork = subparsers.add_parser("fork", help="generate prompt forks from a baseline")
     fork.add_argument("--prompt", help="baseline prompt text")
@@ -213,6 +231,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_tui(parsed)
     if parsed.command == "prompt":
         return _cmd_prompt(parsed)
+    if parsed.command == "replay":
+        return _cmd_replay(parsed)
     if parsed.command == "audit":
         return _cmd_audit(parsed)
     if parsed.command == "doctor":
@@ -227,6 +247,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
         backend=args.backend,
         api_base=args.api_base,
         persona=args.persona,
+        judge_model=args.judge_model,
+        temperature=args.temperature,
+        seed=args.seed,
         log_dir=args.log_dir,
     )
     iterations = args.iters or config.iterations
@@ -268,6 +291,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
     if args.offline:
         llm = DryRunLLM()
+        judge = None
     else:
         try:
             llm = build_client(
@@ -277,26 +301,53 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 timeout=config.timeout,
                 api_base=config.api_base,
                 api_key=config.api_key,
+                temperature=config.temperature,
             )
         except LLMError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
+        judge_llm = llm
+        if config.judge_model and config.judge_model != config.model:
+            try:
+                judge_llm = build_client(
+                    config.backend,
+                    host=config.ollama_host,
+                    model=config.judge_model,
+                    timeout=config.timeout,
+                    api_base=config.api_base,
+                    api_key=config.api_key,
+                    temperature=0.0,
+                )
+            except LLMError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+        judge = LLMJudge(judge_llm)
 
     memory = ImprovementMemory(config.memory_path)
-    engine = MoltEngine(
-        llm,
-        memory=memory,
-        iterations=iterations,
-        min_delta=args.min_delta,
-        persona=persona_text,
-        on_attempt=None if (args.json or args.offline) else _echo_attempt,
-    )
+    try:
+        engine = MoltEngine(
+            llm,
+            judge=judge,
+            memory=memory,
+            iterations=iterations,
+            min_delta=args.min_delta,
+            persona=persona_text,
+            on_attempt=None if (args.json or args.offline) else _echo_attempt,
+            run_dir=config.runs_dir,
+            allow_self_judge=args.allow_self_judge,
+            seed=config.seed,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     report = engine.run(task)
 
     if args.json:
         print(json.dumps(report.as_dict(), indent=2, ensure_ascii=False))
     else:
         _print_report(report, offline=args.offline)
+        if report.run_path:
+            print(f" run manifest: {report.run_path}")
     return 0 if report.attempts else 1
 
 
@@ -321,6 +372,56 @@ def _print_report(report, offline: bool = False) -> None:
     print("\nBEST OUTPUT\n")
     print(report.best_output or "(none)")
     print()
+
+
+def _cmd_replay(args: argparse.Namespace) -> int:
+    config = Config.from_env(log_dir=args.log_dir)
+    try:
+        manifest = load_run(args.run, config.runs_dir)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        ring = manifest.best_ring() if args.ring is None else manifest.ring(args.ring)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    offline = args.offline or manifest.backend == "dry-run"
+    if offline:
+        client = DryRunLLM()
+    else:
+        try:
+            client = build_client(
+                manifest.backend or config.backend,
+                host=manifest.endpoint or config.ollama_host,
+                model=manifest.model,
+                timeout=manifest.timeout or config.timeout,
+                api_base=manifest.endpoint or config.api_base,
+                api_key=config.api_key,
+                temperature=manifest.temperature,
+            )
+        except LLMError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
+    try:
+        result = replay_ring(manifest, ring.iteration, client)
+    except (LLMError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        print(f"run {result['run_id']} ring {result['ring']} "
+              f"model {result['model']} seed {result['seed']}")
+        print(f" output hash: {'MATCH' if result['match'] else 'DIFFERS'}")
+        print(f" expected {result['expected_sha'][:16]}  actual {result['actual_sha'][:16]}")
+        if not result["match"] and offline:
+            print(" note: the dry-run stub counts its calls, so only ring 1 can match")
+    return 0 if result["match"] else 1
 
 
 def _cmd_fork(args: argparse.Namespace) -> int:

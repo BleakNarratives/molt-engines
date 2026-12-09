@@ -1,6 +1,6 @@
 # MoLT roadmap
 
-Status: 9 December 2026. `main` at `4f66e81`, 163 tests, no live model run.
+Status: 9 December 2026. `main`, 176 tests, no live model run.
 
 This file is the honest list: what shipped, what is next, and what is missing.
 Items are ordered by trust first, reach second.
@@ -19,21 +19,23 @@ Items are ordered by trust first, reach second.
 - Two TUI screens: greenhouse (`--classic`) and workbench (tabs, command line,
   ButtsCorp splash).
 - `molt prompt` for the matching shell prompt.
-- 163 tests, no network. Pushed to `main` as a merge, no force.
+- Judge/writer guard: a real backend refuses to let the writer grade itself.
+- Per-run manifest: backend, model, endpoint, temperature, timeout, base seed,
+  ring seed, prompt, prompt hash, output hash.
+- `molt replay RUN_ID --ring N` re-sends a recorded ring and compares hashes.
+- Retry with jitter for 408, 425, 429, 5xx, timeout and connection errors.
+- 176 tests, no network. Pushed to `main` as a merge, no force.
 
-## Next: v0.2, make the numbers trustworthy
+## Next: v0.2, finish the trust layer
 
-1. **Judge guard.** Refuse to run when the judge model equals the writer model.
-   Self-preference inflates every score. Four lines, high value.
-2. **Ring manifest.** Store model id, base URL (no key), temperature, seed,
-   prompt hash and timestamp with every ring.
-3. **Budget and backoff.** Max tokens, max wall clock, retries with jitter.
-   A 429 must not become a loop.
-4. **Replay.** `molt run --replay RING` reproduces a ring from its manifest.
-5. **SARIF output** for `crumbs`, so GitHub code scanning renders the report
+1. **Budget.** Max tokens and max wall clock per run. Retries are bounded; the
+   bill is not.
+2. **SARIF output** for `crumbs`, so GitHub code scanning renders the report
    with no extra service.
-6. **Secret hygiene.** Ignore list for `.env` and key files, redaction on write,
+3. **Secret hygiene.** Ignore list for `.env` and key files, redaction on write,
    `molt doctor --leaks`.
+4. **Manifest index.** `molt runs list` and a score-over-time view, so replay
+   IDs are easy to find.
 
 ## Then: v0.3, reach
 
@@ -61,7 +63,7 @@ Items are ordered by trust first, reach second.
   scripted responses. Model quality is unmeasured.
 - No CI workflow. The tests pass locally only.
 - No packaging, no `pyproject.toml`, no PyPI.
-- No retries and no token budget. `llm.py` has no backoff.
+- No token or wall-clock budget. Retries exist; a cost cap does not.
 - Snapshot restore is not a true revert. Files created after the snapshot stay
   in place; only captured files are restored.
 - Secret scanning and redaction are not implemented. `.molt/` is gitignored,
@@ -81,7 +83,7 @@ Items are ordered by trust first, reach second.
 
 | Risk | Effect | Mitigation |
 |---|---|---|
-| Judge equals writer | Scores drift up, decisions get worse | The v0.2 guard, then compare against a fixed anchor set |
+| Judge equals writer | Scores drift up, decisions get worse | Built-in guard; `--allow-self-judge` is recorded in the manifest |
 | Unbounded rings | Surprise bill, rate limits | Token and time budget per run |
 | Prompt injection from file contents | Model writes what an attacker wants | Delimit content, allowlist writable paths, sandbox runs |
 | Snapshot false confidence | Users think they can revert anything | Document the gap, then move to worktrees |
