@@ -30,7 +30,7 @@ from .memory import ImprovementMemory
 from .persona import PersonaError, list_personas, load_persona, modelfile_text
 from .watchdog import watch as watch_stream
 
-COMMANDS = ("run", "fork", "persona", "crumbs", "audit", "doctor", "watchdog")
+COMMANDS = ("run", "fork", "persona", "crumbs", "tui", "audit", "doctor", "watchdog")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -101,6 +101,16 @@ def build_parser() -> argparse.ArgumentParser:
     crumbs.add_argument("--fail-on-found", action="store_true",
                         help="exit 1 when any crumb is found")
 
+    tui = subparsers.add_parser("tui", help="greenhouse: watch a task grow")
+    tui.add_argument("--offline", action="store_true",
+                     help="use the dry-run backend, no model call")
+    tui.add_argument("--iters", type=int, default=None, help="rings per run")
+    tui.add_argument("--persona", default=None, help="persona name or path")
+    tui.add_argument("--preview", action="store_true",
+                     help="print one frame and exit, no terminal needed")
+    tui.add_argument("--width", type=int, default=100, help="preview width")
+    tui.add_argument("--height", type=int, default=30, help="preview height")
+
     audit = subparsers.add_parser("audit", help="inventory and de-duplicate files")
     audit.add_argument("roots", nargs="*", default=["."], help="directories to scan")
     audit.add_argument("--report", type=Path, default=Path("MOLT_INVENTORY.md"))
@@ -135,6 +145,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_persona(parsed)
     if parsed.command == "crumbs":
         return _cmd_crumbs(parsed)
+    if parsed.command == "tui":
+        return _cmd_tui(parsed)
     if parsed.command == "audit":
         return _cmd_audit(parsed)
     if parsed.command == "doctor":
@@ -372,6 +384,20 @@ def _cmd_crumbs(args: argparse.Namespace) -> int:
     if args.fail_on_found and not report.clean:
         return 1
     return 0
+
+
+def _cmd_tui(args: argparse.Namespace) -> int:
+    from .tui import preview, run as run_tui
+
+    if args.preview:
+        print(preview(
+            width=args.width,
+            height=args.height,
+            iterations=args.iters or 5,
+            persona=args.persona or "",
+        ))
+        return 0
+    return run_tui(offline=args.offline, iterations=args.iters, persona=args.persona)
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
