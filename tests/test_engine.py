@@ -13,9 +13,11 @@ class ScriptedLLM:
     def __init__(self, replies):
         self.replies = list(replies)
         self.prompts = []
+        self.systems = []
 
     def generate(self, prompt, system=None, max_tokens=1200):
         self.prompts.append(prompt)
+        self.systems.append(system)
         reply = self.replies.pop(0) if self.replies else "extra output"
         if isinstance(reply, Exception):
             raise reply
@@ -114,6 +116,24 @@ def test_prompt_builder_trims_to_last_two():
     prompt = build_improve_prompt("task", report.attempts)
     assert "Attempt 1" not in prompt
     assert "Attempt 2" in prompt and "Attempt 3" in prompt
+
+
+def test_persona_rides_on_the_generation_pass():
+    llm = ScriptedLLM(["out"])
+    engine = MoltEngine(llm, judge=fixed_judge([0.5]), iterations=1,
+                        persona="You are Mike's Esoteric Helper.")
+    engine.run("explain entanglement")
+
+    assert engine.system_prompt.startswith("You are Mike's Esoteric Helper.")
+    assert "recursive improvement engine" in engine.system_prompt
+    assert llm.systems[0] == engine.system_prompt
+
+
+def test_no_persona_uses_the_plain_instructions():
+    llm = ScriptedLLM(["out"])
+    MoltEngine(llm, judge=fixed_judge([0.5]), iterations=1).run("task")
+    assert llm.systems[0].startswith("You are MoLT")
+    assert "Mike's" not in llm.systems[0]
 
 
 def test_report_serialises_to_json_safe_dict():

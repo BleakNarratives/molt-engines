@@ -57,9 +57,11 @@ class FakeLLM:
     def __init__(self, reply):
         self.reply = reply
         self.prompts = []
+        self.systems = []
 
     def generate(self, prompt, system=None, max_tokens=1200):
         self.prompts.append(prompt)
+        self.systems.append(system)
         if isinstance(self.reply, Exception):
             raise self.reply
         return self.reply
@@ -159,6 +161,18 @@ def test_generate_returns_report_and_sends_prompt():
     assert len(report.forks) == 2
     assert report.model == "fake-model"
     assert "parent task" in llm.prompts[0]
+
+
+def test_persona_is_sent_as_the_system_prompt():
+    llm = FakeLLM(json.dumps(GOOD))
+    PromptForker(llm, persona="You are Mike's helper.").generate("parent", n=2)
+    assert llm.systems[0] == "You are Mike's helper."
+
+
+def test_no_persona_sends_no_system_prompt():
+    llm = FakeLLM(json.dumps(GOOD))
+    PromptForker(llm).generate("parent", n=2)
+    assert llm.systems[0] is None
 
 
 def test_generate_wraps_backend_failure():

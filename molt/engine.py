@@ -21,6 +21,7 @@ from typing import Any, Callable, Optional
 
 from .llm import LLMError
 from .memory import ImprovementMemory
+from .persona import compose_system
 from .scoring import LLMJudge, heuristic_score
 
 IMPROVE_SYSTEM = """You are MoLT, a recursive improvement engine.
@@ -99,9 +100,13 @@ class MoltEngine:
         iterations: int = 3,
         min_delta: float = 0.0,
         max_failures: int = 2,
+        persona: str = "",
         on_attempt: Optional[Callable[[Attempt], None]] = None,
     ) -> None:
         self.llm = llm
+        # The persona rides on the generation pass. The judge stays neutral on
+        # purpose: a persona that praises its own work would inflate scores.
+        self.system_prompt = compose_system(persona, IMPROVE_SYSTEM)
         self.judge: Judge = judge or LLMJudge(llm)
         self.memory = memory
         self.iterations = max(1, int(iterations))
@@ -123,7 +128,7 @@ class MoltEngine:
         for index in range(1, rings + 1):
             prompt = build_improve_prompt(task, report.attempts)
             try:
-                output = (self.llm.generate(prompt, system=IMPROVE_SYSTEM) or "").strip()
+                output = (self.llm.generate(prompt, system=self.system_prompt) or "").strip()
             except LLMError as exc:
                 failures += 1
                 report.errors.append(f"ring {index}: {exc}")

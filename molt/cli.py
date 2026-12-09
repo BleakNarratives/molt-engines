@@ -1,11 +1,11 @@
 """Unified command line interface.
 
-    python -m molt run "task" --iters 3
-    python -m molt run --file path/to/code.py
-    python -m molt run --self
+    python -m molt run "task" --iters 3 --persona esoteric_helper
+    python -m molt run --backend openai --model accounts/fireworks/models/llama-v3p1-8b-instruct
     python -m molt fork --from-log --n 5 --out forks/
+    python -m molt persona --list
+    python -m molt persona --export modelfiles/esoteric_helper.Modelfile
     python -m molt audit . --report MOLT_INVENTORY.md
-    python -m molt doctor
     some_command | python -m molt watchdog
 
 A bare task is accepted for compatibility with the old scripts, so
@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -25,11 +24,12 @@ from .audit import inventory_markdown, scan
 from .config import Config
 from .engine import Attempt, MoltEngine
 from .fork import ForkError, PromptForker, baseline_from_log
-from .llm import DryRunLLM, OllamaClient
+from .llm import DryRunLLM, LLMError, build_client
 from .memory import ImprovementMemory
+from .persona import PersonaError, list_personas, load_persona, modelfile_text
 from .watchdog import watch as watch_stream
 
-COMMANDS = ("run", "audit", "fork", "doctor", "watchdog")
+COMMANDS = ("run", "fork", "persona", "audit", "doctor", "watchdog")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -46,8 +46,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--self", dest="self_improve", action="store_true",
                      help="point the engine at its own engine.py")
     run.add_argument("--iters", type=int, default=None, help="number of rings")
-    run.add_argument("--model", default=None, help="Ollama model name")
+    run.add_argument("--model", default=None, help="model name")
+    run.add_argument("--backend", default=None, help="ollama (default) or openai")
     run.add_argument("--host", default=None, help="Ollama base URL")
+    run.add_argument("--api-base", default=None,
+                     help="OpenAI-compatible base URL, e.g. https://api.groq.com/openai/v1")
+    run.add_argument("--persona", default=None,
+                     help="persona name or path, e.g. esoteric_helper")
     run.add_argument("--min-delta", type=float, default=0.0,
                      help="score gain required to count as an improvement")
     run.add_argument("--offline", action="store_true",
@@ -65,14 +70,25 @@ def build_parser() -> argparse.ArgumentParser:
     fork.add_argument("--n", type=int, default=5, help="number of forks")
     fork.add_argument("--topic", default="", help="optional topic or domain")
     fork.add_argument("--audience", default="", help="optional target audience")
-    fork.add_argument("--model", default=None, help="Ollama model name")
+    fork.add_argument("--model", default=None, help="model name")
+    fork.add_argument("--backend", default=None, help="ollama (default) or openai")
     fork.add_argument("--host", default=None, help="Ollama base URL")
+    fork.add_argument("--api-base", default=None, help="OpenAI-compatible base URL")
+    fork.add_argument("--persona", default=None, help="persona name or path")
     fork.add_argument("--log-dir", type=Path, default=None, help="memory directory")
     fork.add_argument("--out", type=Path, default=None,
                       help="write forks.json and forks.md into this directory")
     fork.add_argument("--json", action="store_true", help="print one JSON report")
     fork.add_argument("--show-prompt", action="store_true",
                       help="print the filled forking prompt, call no model")
+
+    persona = subparsers.add_parser("persona", help="list, show or export a persona")
+    persona.add_argument("--list", action="store_true", help="list built-in personas")
+    persona.add_argument("--name", default="", help="persona name or path")
+    persona.add_argument("--export", type=Path, default=None,
+                         help="write an Ollama Modelfile to this path")
+    persona.add_argument("--base-model", default="llama3.2:1b",
+                         help="FROM model for the Modelfile")
 
     audit = subparsers.add_parser("audit", help="inventory and de-duplicate files")
     audit.add_argument("roots", nargs="*", default=["."], help="directories to scan")
@@ -104,6 +120,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_run(parsed)
     if parsed.command == "fork":
         return _cmd_fork(parsed)
+    if parsed.command == "persona":
+        return _cmd_persona(parsed)
     if parsed.command == "audit":
         return _cmd_audit(parsed)
     if parsed.command == "doctor":
@@ -112,7 +130,14 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
-    config = Config.from_env(model=args.model, ollama_host=args.host, log_dir=args.log_dir)
+    config = Config.from_env(
+        model=args.model,
+        ollama_host=args.host,
+        backend=args.backend,
+        api_base=args.api_base,
+        persona=args.persona,
+        log_dir=args.log_dir,
+    )
     iterations = args.iters or config.iterations
 
     task = " ".join(args.task).strip()
@@ -133,15 +158,37 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print("error: give a task, --file PATH, or --self", file=sys.stderr)
         return 2
 
-    llm = DryRunLLM() if args.offline else OllamaClient(
-        host=config.ollama_host, model=config.model, timeout=config.timeout
-    )
+    persona_text = ""
+    if config.persona:
+        try:
+            persona_text = load_persona(config.persona)
+        except PersonaError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
+    if args.offline:
+        llm = DryRunLLM()
+    else:
+        try:
+            llm = build_client(
+                config.backend,
+                host=config.ollama_host,
+                model=config.model,
+                timeout=config.timeout,
+                api_base=config.api_base,
+                api_key=config.api_key,
+            )
+        except LLMError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
     memory = ImprovementMemory(config.memory_path)
     engine = MoltEngine(
         llm,
         memory=memory,
         iterations=iterations,
         min_delta=args.min_delta,
+        persona=persona_text,
         on_attempt=None if (args.json or args.offline) else _echo_attempt,
     )
     report = engine.run(task)
@@ -177,7 +224,14 @@ def _print_report(report, offline: bool = False) -> None:
 
 
 def _cmd_fork(args: argparse.Namespace) -> int:
-    config = Config.from_env(model=args.model, ollama_host=args.host, log_dir=args.log_dir)
+    config = Config.from_env(
+        model=args.model,
+        ollama_host=args.host,
+        backend=args.backend,
+        api_base=args.api_base,
+        persona=args.persona,
+        log_dir=args.log_dir,
+    )
     baseline = ""
     source: dict = {}
 
@@ -201,9 +255,28 @@ def _cmd_fork(args: argparse.Namespace) -> int:
             print(f"baseline from log: score {float(source.get('score', 0)):.2f} "
                   f"at {source.get('timestamp', '?')}")
 
-    forker = PromptForker(
-        OllamaClient(host=config.ollama_host, model=config.model, timeout=config.timeout)
-    )
+    persona_text = ""
+    if config.persona:
+        try:
+            persona_text = load_persona(config.persona)
+        except PersonaError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
+    try:
+        llm = build_client(
+            config.backend,
+            host=config.ollama_host,
+            model=config.model,
+            timeout=config.timeout,
+            api_base=config.api_base,
+            api_key=config.api_key,
+        )
+    except LLMError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    forker = PromptForker(llm, persona=persona_text)
 
     if args.show_prompt:
         try:
@@ -240,6 +313,35 @@ def _cmd_fork(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_persona(args: argparse.Namespace) -> int:
+    if args.list:
+        for name in list_personas():
+            print(name)
+        return 0
+
+    try:
+        text = load_persona(args.name)
+    except PersonaError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.export:
+        try:
+            body = modelfile_text(text, base_model=args.base_model)
+        except PersonaError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        path = Path(args.export)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+        print(f"written: {path}")
+        print(f"build it with: ollama create molt-persona -f {path}")
+        return 0
+
+    print(text)
+    return 0
+
+
 def _cmd_audit(args: argparse.Namespace) -> int:
     roots = [Path(root) for root in (args.roots or ["."])]
     records = scan(roots)
@@ -261,9 +363,46 @@ def _cmd_doctor() -> int:
     py_ok = sys.version_info >= (3, 9)
     checks.append(("python >= 3.9", py_ok, sys.version.split()[0]))
 
-    client = OllamaClient(host=config.ollama_host, model=config.model, timeout=5)
-    reachable, detail = client.health()
-    checks.append((f"ollama at {config.ollama_host}", reachable, detail))
+    checks.append((
+        "model key",
+        bool(config.api_key) or not config.uses_api,
+        "set" if config.api_key else ("missing — set MOLT_API_KEY" if config.uses_api else "not needed for ollama"),
+    ))
+
+    try:
+        client = build_client(
+            config.backend,
+            host=config.ollama_host,
+            model=config.model,
+            timeout=config.timeout,
+            api_base=config.api_base,
+            api_key=config.api_key,
+        )
+    except LLMError as exc:
+        checks.append((f"backend {config.backend}", False, str(exc)))
+        client = None
+    if client is not None:
+        reachable, detail = client.health()
+        checks.append((f"backend {config.backend} at {config.api_base if config.uses_api else config.ollama_host}",
+                       reachable, detail))
+
+    model_ok = True
+    model_detail = config.model
+    if config.uses_api and ":" in config.model and "/" not in config.model:
+        model_ok = False
+        model_detail = f"{config.model} looks like an Ollama tag; set MOLT_MODEL"
+    checks.append(("model name", model_ok, model_detail))
+
+    persona_ok = True
+    persona_detail = "none"
+    if config.persona:
+        try:
+            text = load_persona(config.persona)
+            persona_detail = f"{config.persona} ({len(text)} chars)"
+        except PersonaError as exc:
+            persona_ok = False
+            persona_detail = str(exc)
+    checks.append(("persona", persona_ok, persona_detail))
 
     log_dir = Path(config.log_dir)
     try:
@@ -283,7 +422,7 @@ def _cmd_doctor() -> int:
     for label, ok, detail in checks:
         mark = "ok  " if ok else "warn"
         print(f"[{mark}] {label}: {detail}")
-    print("\nNote: a missing Ollama is fine for 'run --offline'.")
+    print("\nNote: 'run --offline' needs no backend at all.")
     return 0
 
 

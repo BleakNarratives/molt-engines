@@ -166,9 +166,15 @@ class ForkReport:
 class PromptForker:
     """Build the forking prompt, call the model, parse the reply."""
 
-    def __init__(self, llm: Any, prompt_path: Optional[Path] = None) -> None:
+    def __init__(
+        self,
+        llm: Any,
+        prompt_path: Optional[Path] = None,
+        persona: str = "",
+    ) -> None:
         self.llm = llm
         self.prompt_path = Path(prompt_path) if prompt_path else PROMPT_PATH
+        self.persona = (persona or "").strip()
 
     def load_template(self) -> str:
         try:
@@ -215,7 +221,11 @@ class PromptForker:
         prompt = self.build(baseline, n=n, topic=topic, audience=audience)
         max_tokens = 1500 + 400 * max(1, int(n))
         try:
-            reply = self.llm.generate(prompt, max_tokens=max_tokens)
+            reply = self.llm.generate(
+                prompt,
+                system=self.persona or None,
+                max_tokens=max_tokens,
+            )
         except Exception as exc:
             raise ForkError(f"model call failed: {exc}") from exc
 
